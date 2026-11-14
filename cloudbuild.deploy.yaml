@@ -1,0 +1,14 @@
+# Manual image build, matching the app repos:
+#   gcloud builds submit --config cloudbuild.deploy.yaml \
+#     --substitutions _IMAGE=us-central1-docker.pkg.dev/websites-prod-496602/polyvise/polyvise-api:manual
+# Deploy the image with the same `gcloud run deploy` flags as .github/workflows/deploy.yml.
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --tag
+      - ${_IMAGE}
+      - .
+
+images:
+  - ${_IMAGE}

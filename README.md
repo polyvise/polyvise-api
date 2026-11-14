@@ -119,10 +119,47 @@ The engine reads the same variables as `@polyvise/core`:
 `BRAVE_SEARCH_API_KEY`, `TAVILY_API_KEY`. Production is `NODE_ENV=production`
 or `POLYVISE_ENV=production` (mock LLM and fallbacks are then off).
 
-Service settings: `POLYVISE_API_KEYS` (required in production unless
-`POLYVISE_API_ALLOW_ANONYMOUS=true`), `POLYVISE_API_CALLBACK_HOSTS`,
+Service settings: client keys as `POLYVISE_API_KEY_<CLIENT>` (one variable per
+app) and/or `POLYVISE_API_KEYS` (comma-separated). In production at least one
+key is required (unless `POLYVISE_API_ALLOW_ANONYMOUS=true`) and every key must
+be 32+ characters. Also `POLYVISE_API_CALLBACK_HOSTS`,
 `POLYVISE_API_JOB_TTL_SECONDS` (default 3600), `POLYVISE_API_HEARTBEAT_SECONDS`
 (15), `POLYVISE_API_LAB_MAX_MODELS` (3). See `.env.example`.
+
+## Deployment
+
+`.github/workflows/deploy.yml` runs on every push to `main`, the same way as the
+polyvise-ai and debatefrog deploys: lint, test, build, push to
+`us-central1-docker.pkg.dev/websites-prod-496602/polyvise/polyvise-api`, and
+`gcloud run deploy polyvise-api` in `us-central1`.
+
+### Secrets (Google Secret Manager, project `websites-prod-496602`)
+
+| Secret | Status | Mounted in polyvise-api as | Also mounted in |
+| --- | --- | --- | --- |
+| `polyvise-openrouter-api-key` | existing, shared | `OPENROUTER_API_KEY` | polyvise-ai |
+| `polyvise-tavily-api-key` | existing, shared | `TAVILY_API_KEY` | polyvise-ai |
+| `polyvise-api-key-polyvise-ai` | **new** | `POLYVISE_API_KEY_POLYVISE_AI` | polyvise-ai as `POLYVISE_API_KEY` |
+| `polyvise-api-key-debatefrog` | **new** | `POLYVISE_API_KEY_DEBATEFROG` | debatefrog as `POLYVISE_API_KEY` |
+
+Create the two new ones:
+
+```bash
+openssl rand -hex 32 | tr -d '\n' | gcloud secrets create polyvise-api-key-polyvise-ai --data-file=- --project websites-prod-496602
+openssl rand -hex 32 | tr -d '\n' | gcloud secrets create polyvise-api-key-debatefrog  --data-file=- --project websites-prod-496602
+```
+
+Rotate a client key by adding a new secret version, then redeploying both the
+API and that app (Cloud Run resolves `:latest` when a revision is created).
+
+### One-time GCP setup
+
+* A Workload Identity provider `polyvise-api-main` in the `github-actions` pool
+  that trusts `polyvise/polyvise-api` (or add this repo to an existing provider
+  and change the workflow to point at it).
+* The Cloud Run runtime service account needs
+  `roles/secretmanager.secretAccessor` on the two new secrets (it already reads
+  the shared OpenRouter and Tavily secrets for polyvise-ai).
 
 ## Behaviour notes
 

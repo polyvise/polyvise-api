@@ -74,10 +74,22 @@ def test_health_is_open_and_v1_requires_a_key_when_configured():
         assert api.get("/v1/config", headers={"X-API-Key": "secret"}).status_code == 200
 
 
-def test_production_refuses_to_start_without_api_keys():
-    with pytest.raises(RuntimeError, match="POLYVISE_API_KEYS"):
+def test_production_refuses_to_start_without_strong_api_keys():
+    with pytest.raises(RuntimeError, match="POLYVISE_API_KEY_<CLIENT>"):
         ApiSettings.from_env({"POLYVISE_ENV": "production"})
-    assert ApiSettings.from_env({"POLYVISE_ENV": "production", "POLYVISE_API_KEYS": "a,b"}).api_keys == {"a", "b"}
+    with pytest.raises(RuntimeError, match="at least 32 characters"):
+        ApiSettings.from_env({"POLYVISE_ENV": "production", "POLYVISE_API_KEY_DEBATEFROG": "changeme"})
+    ai, frog, legacy = "a" * 64, "f" * 64, "l" * 64
+    settings = ApiSettings.from_env(
+        {
+            "POLYVISE_ENV": "production",
+            "POLYVISE_API_KEY_POLYVISE_AI": ai,
+            "POLYVISE_API_KEY_DEBATEFROG": f" {frog}\n",
+            "POLYVISE_API_KEYS": legacy,
+        }
+    )
+    assert settings.api_keys == {ai, frog, legacy}
+    assert ApiSettings.from_env({"POLYVISE_API_KEY_LOCAL": "short"}).api_keys == {"short"}
 
 
 # -------------------------------------------------------------- sync runs

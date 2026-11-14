@@ -1,0 +1,83 @@
+name: Deploy Polyvise API
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-polyvise-api-main
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Test and deploy
+    runs-on: ubuntu-latest
+
+    env:
+      GCP_PROJECT_ID: websites-prod-496602
+      GCP_REGION: us-central1
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Lint
+        run: |
+          uv run ruff check src tests
+          uv run ruff format --check src tests
+
+      - name: Test
+        run: uv run pytest
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/794701187875/locations/global/workloadIdentityPools/github-actions/providers/polyvise-api-main
+          service_account: github-actions-deployer@websites-prod-496602.iam.gserviceaccount.com
+
+      - name: Setup gcloud
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker us-central1-docker.pkg.dev --quiet
+
+      - name: Deploy Polyvise API to Cloud Run
+        env:
+          POLYVISE_EVIDENCE_PROVIDER: tavily
+          IMAGE: us-central1-docker.pkg.dev/websites-prod-496602/polyvise/polyvise-api:${{ github.sha }}
+        run: |
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+          # --allow-unauthenticated: Cloud Run lets requests through and the
+          # service itself requires an API key on every /v1 route.
+          # --no-cpu-throttling: background jobs keep running between requests.
+          # --max-instances 1: jobs and checkpoints are held in process memory.
+          gcloud run deploy polyvise-api \
+            --image "$IMAGE" \
+            --region "$GCP_REGION" \
+            --project "$GCP_PROJECT_ID" \
+            --platform managed \
+            --allow-unauthenticated \
+            --memory "${GCP_CLOUD_RUN_MEMORY:-1Gi}" \
+            --cpu "${GCP_CLOUD_RUN_CPU:-1}" \
+            --no-cpu-throttling \
+            --concurrency 80 \
+            --min-instances 0 \
+            --max-instances 1 \
+            --timeout 900 \
+            --set-env-vars "POLYVISE_ENV=production,POLYVISE_SITE_URL=https://polyvise.ai,POLYVISE_EVIDENCE_PROVIDER=$POLYVISE_EVIDENCE_PROVIDER,POLYVISE_QUICK_MODEL=openai/gpt-4o-mini,POLYVISE_DEEP_MODEL=openai/gpt-4.1,POLYVISE_YES_MODEL=openai/gpt-4o-mini,POLYVISE_NO_MODEL=openai/gpt-4o-mini,POLYVISE_JUDGE_MODEL=openai/gpt-4.1,POLYVISE_LLM_TIMEOUT_MS=45000,POLYVISE_LLM_MAX_TOKENS=2200" \
+            --update-secrets "OPENROUTER_API_KEY=polyvise-openrouter-api-key:latest,TAVILY_API_KEY=polyvise-tavily-api-key:latest,POLYVISE_API_KEY_POLYVISE_AI=polyvise-api-key-polyvise-ai:latest,POLYVISE_API_KEY_DEBATEFROG=polyvise-api-key-debatefrog:latest"
