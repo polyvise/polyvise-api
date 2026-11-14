@@ -1,0 +1,46 @@
+[project]
+name = "polyvise-api"
+version = "0.1.0"
+description = "The Polyvise multi-agent deliberation engine (a Python port of @polyvise/core) served as a FastAPI API."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.115",
+  "pydantic>=2.11",
+  "httpx>=0.27",
+  "uvicorn[standard]>=0.30",
+]
+
+[dependency-groups]
+dev = [
+  "pytest>=8",
+  "anyio>=4",
+  "ruff>=0.6",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/polyvise_api"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+# Long prompt strings and fixture literals are ported verbatim from the TS library.
+# Union[...] aliases are kept where they read as the TS union they port.
+ignore = ["E501", "B008", "UP007"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["polyvise_api", "helpers"]
