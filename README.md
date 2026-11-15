@@ -139,27 +139,21 @@ polyvise-ai and debatefrog deploys: lint, test, build, push to
 | --- | --- | --- | --- |
 | `polyvise-openrouter-api-key` | existing, shared | `OPENROUTER_API_KEY` | polyvise-ai |
 | `polyvise-tavily-api-key` | existing, shared | `TAVILY_API_KEY` | polyvise-ai |
-| `polyvise-api-key-polyvise-ai` | **new** | `POLYVISE_API_KEY_POLYVISE_AI` | polyvise-ai as `POLYVISE_API_KEY` |
-| `polyvise-api-key-debatefrog` | **new** | `POLYVISE_API_KEY_DEBATEFROG` | debatefrog as `POLYVISE_API_KEY` |
-
-Create the two new ones:
-
-```bash
-openssl rand -hex 32 | tr -d '\n' | gcloud secrets create polyvise-api-key-polyvise-ai --data-file=- --project websites-prod-496602
-openssl rand -hex 32 | tr -d '\n' | gcloud secrets create polyvise-api-key-debatefrog  --data-file=- --project websites-prod-496602
-```
+| `polyvise-api-key-polyvise-ai` | created | `POLYVISE_API_KEY_POLYVISE_AI` | polyvise-ai as `POLYVISE_API_KEY` |
+| `polyvise-api-key-debatefrog` | created | `POLYVISE_API_KEY_DEBATEFROG` | debatefrog as `POLYVISE_API_KEY` |
 
 Rotate a client key by adding a new secret version, then redeploying both the
 API and that app (Cloud Run resolves `:latest` when a revision is created).
 
-### One-time GCP setup
+### One-time setup (done)
 
-* A Workload Identity provider `polyvise-api-main` in the `github-actions` pool
-  that trusts `polyvise/polyvise-api` (or add this repo to an existing provider
-  and change the workflow to point at it).
-* The Cloud Run runtime service account needs
-  `roles/secretmanager.secretAccessor` on the two new secrets (it already reads
-  the shared OpenRouter and Tavily secrets for polyvise-ai).
+* Workload Identity provider `polyvise-api-main` in the `github-actions` pool
+  trusts `polyvise/polyvise-api` on `refs/heads/main`.
+* The Cloud Run runtime service account has `roles/secretmanager.secretAccessor`
+  on both client key secrets.
+* `api.polyvise.ai` is a Cloud Run domain mapping to `polyvise-api`, with a
+  DNS-only `CNAME api -> ghs.googlehosted.com` in the polyvise.ai Cloudflare
+  zone (same as `www.polyvise.ai`).
 
 ## Behaviour notes
 
