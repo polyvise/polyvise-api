@@ -47,7 +47,7 @@ All `/v1` routes require an API key when `POLYVISE_API_KEYS` is set
 | `POST /v1/runs` | Run any mode to completion; returns `{debateId, framed, run, checkpoint}`. Failure → `502 {error, failure}` with a resumable checkpoint. | `runHybridCouncilDebate`, `runConsensus`, `runAdvisoryPanel` |
 | `POST /v1/runs/stream` | Same, as server-sent events: every live event, optional `checkpoint` events, then `result` + `complete` or `failure` + `error`. | `emit` / `onCheckpoint` callbacks |
 | `POST /v1/jobs` | Start a run in the background (`202`). | apps' `startDebate` |
-| `GET /v1/jobs/{id}/events` | SSE: replays the current attempt, then streams live; `closed` when done. | apps' event bus + `/events` route |
+| `GET /v1/jobs/{id}/events` | SSE: replays the current attempt, then streams live; `closed` when done. Each event has an id (`<attempt>:<n>`); send the last one seen as `Last-Event-ID` (or `?after=`) to resume after a dropped connection. | apps' event bus + `/events` route |
 | `GET /v1/jobs/{id}` · `/checkpoint` | Status, finished run, failure; the private checkpoint. | — |
 | `POST /v1/jobs/{id}/resume` | Resume a failed run from its checkpoint; stale `attempt` → `409`. | debatefrog `retryDebate` |
 | `POST /v1/generate` | One structured model call (optionally `validateWith` a schema, with repair). | `provider.generateStructured`, `generateStructured` |
@@ -58,6 +58,7 @@ All `/v1` routes require an API key when `POLYVISE_API_KEYS` is set
 | `GET /v1/schemas` · `/{name}` · `POST /{name}/validate` | Every contract as JSON Schema, plus validation. | zod schemas |
 | `GET /v1/config` · `/v1/model-options` · `/v1/models` · `/v1/models/{id}` | Runtime config, roster, provider key presence, model options and catalog. | `loadDebateRuntimeConfig`, `modelOptionsFromConfig`, catalog |
 | `POST /v1/runs/envelope` · `/flatten` | `toRunEnvelope` / `toDebateRun`. | dispatch helpers |
+| `POST /v1/routing` | The model slot (`yes`/`no`/`quick`/`deep`/`judge`) and model that serve each role. | `provider.modelForRole` |
 | `GET /v1/product-notes` · `/v1/workflow` · publishing routes | `productNotes`, workflow steps, daily publish manifests. | — |
 
 ### Run request
@@ -155,6 +156,16 @@ API and that app (Cloud Run resolves `:latest` when a revision is created).
   DNS-only `CNAME api -> ghs.googlehosted.com` in the polyvise.ai Cloudflare
   zone (same as `www.polyvise.ai`).
 
+## Clients
+
+[polyvise-ai](https://github.com/polyvise/polyvise-ai) no longer bundles
+`@polyvise/core`; it runs everything through this service: `/v1/records` +
+`/v1/jobs` to start a run, `/v1/jobs/{id}/events` (with `Last-Event-ID`) to
+follow it, `/v1/jobs/{id}` for the outcome, `/v1/followups`, `/v1/lab`,
+`/v1/config`, `/v1/models` and `/health`. Its terminology rule and word limits
+arrive as `options.provider.promptPolicy`. Its test fixtures are recorded from
+this service in mock mode, including `/v1/routing` for the model controls.
+
 ## Behaviour notes
 
 * **Checkpoints are server-owned.** Pass them only between trusted servers;
@@ -166,6 +177,6 @@ API and that app (Cloud Run resolves `:latest` when a revision is created).
 * **`complete` arrives after the run is assembled**, so a client that stops
   listening at `complete` can already fetch the finished run.
 * **Output-budget growth** follows core 0.4.2: `max_tokens` doubles only after a
-  truncated response. The published 0.4.1 package that polyvise-ai pins
-  doubled it on every retry; its `provider-recovery` test encodes that older
-  behaviour (see `tests/test_provider_budget.py`).
+  truncated response. The published 0.4.1 package that polyvise-ai used to pin
+  (with a local patch) doubled it on every retry; `tests/test_provider_budget.py`
+  keeps that app's former `provider-recovery` cases against the current rule.

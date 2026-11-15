@@ -154,6 +154,12 @@ class FrameRequest(CamelModel):
     mode: Literal["hybrid_council", "consensus", "advisory_panel"] | None = Opt()
 
 
+class RoutingRequest(CamelModel):
+    #: Roles as they appear on a run's `ModelSnapshot.role`.
+    roles: Annotated[list[Annotated[str, Field(min_length=1, max_length=200)]], Field(min_length=1, max_length=500)]
+    config: RuntimeConfigOverrides | None = Opt()
+
+
 class GenerateRequest(CamelModel):
     role: Annotated[str, Field(min_length=1, max_length=200)]
     schema_name: Annotated[str, Field(min_length=1, max_length=120)]
@@ -260,6 +266,7 @@ __all__ = [
     "PromptPolicy",
     "ProviderOptions",
     "ResumeRequest",
+    "RoutingRequest",
     "RoutingRule",
     "RunFailure",
     "RunOptions",
