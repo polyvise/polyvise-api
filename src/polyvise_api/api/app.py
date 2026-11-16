@@ -29,7 +29,7 @@ from ..core.consensus_schema import ConsensusPanelOutput, ConsensusPositionOutpu
 from ..core.debate_engine import frame_debate_request, product_notes
 from ..core.dispatch import to_debate_run, to_run_envelope
 from ..core.execution import generate_structured, now
-from ..core.llm import LlmProviderFailure, LlmRequest, OpenRouterLlmProvider
+from ..core.llm import LlmProviderFailure, LlmRequest, OpenRouterLlmProvider, model_for_role_from_config
 from ..core.panel_schema import PanelAdviceOutput, PanelChairOutput
 from ..core.publishing import (
     DailyPublishManifest,
@@ -65,6 +65,7 @@ from .models import (
     ManifestRequest,
     ModelRouting,
     ResumeRequest,
+    RoutingRequest,
     RunRequest,
     RunResponse,
     SchemaValidationRequest,
@@ -142,6 +143,15 @@ def require_api_key(request: Request) -> None:
     key = header[7:].strip() if header.lower().startswith("bearer ") else request.headers.get("x-api-key")
     if not key or not any(hmac.compare_digest(key, candidate) for candidate in settings.api_keys):
         raise ApiError(401, "A valid API key is required.")
+
+
+def _events_seen(event_id: str | None, attempt: int) -> int:
+    """How many events of this attempt the caller already has, from an `<attempt>:<n>` event id."""
+    seen_attempt, _, count = (event_id or "").partition(":")
+    if not (seen_attempt.isdigit() and count.isdigit()) or int(seen_attempt) != attempt:
+        # No id, a malformed one, or one from an earlier attempt: replay everything.
+        return 0
+    return int(count)
 
 
 def create_app(
@@ -231,6 +241,24 @@ def create_app(
         if model is None:
             raise ApiError(404, "Unknown model.")
         return {"model": model.dump()}
+
+    @api.post("/routing")
+    async def routing(body: RoutingRequest) -> dict[str, Any]:
+        """Which model slot, and so which model, serves each role. Lets an app check its model controls against the engine."""
+        config = apply_overrides(load_debate_runtime_config(), body.config)
+        slots = config.with_(
+            quick_model="quick", deep_model="deep", yes_model="yes", no_model="no", judge_model="judge"
+        )
+        return {
+            "routes": [
+                {
+                    "role": role,
+                    "slot": model_for_role_from_config(slots, role),
+                    "model": model_for_role_from_config(config, role),
+                }
+                for role in body.roles
+            ]
+        }
 
     @api.get("/product-notes")
     async def get_product_notes() -> dict[str, Any]:
@@ -484,15 +512,25 @@ def create_app(
         return JobStartResponse(debate_id=job.debate_id, attempt=job.attempt, status=job.status, framed=job.framed)
 
     @api.get("/jobs/{debate_id}/events")
-    async def job_events(debate_id: str) -> StreamingResponse:
-        """Replays the current attempt's events, then streams live ones. `closed` means nothing more will come."""
+    async def job_events(debate_id: str, request: Request) -> StreamingResponse:
+        """Replays the current attempt's events, then streams live ones. `closed` means nothing more will come.
+
+        Every event carries an `id` of `<attempt>:<n>`. A client that lost the
+        connection passes the last one it saw (`Last-Event-ID` header or
+        `?after=`) and receives only what followed.
+        """
         job = find_job(debate_id)
+        attempt = job.attempt
+        seen = _events_seen(request.query_params.get("after") or request.headers.get("last-event-id"), attempt)
         replay, queue = jobs.subscribe(job)
 
         async def events():
+            position = 0
             try:
                 for item in replay:
-                    yield sse(*item)
+                    position += 1
+                    if position > seen:
+                        yield sse(*item, event_id=f"{attempt}:{position}")
                 if queue is None:
                     yield sse("closed", {})
                     return
@@ -505,7 +543,9 @@ def create_app(
                     if item is None:
                         yield sse("closed", {})
                         return
-                    yield sse(*item)
+                    position += 1
+                    if position > seen:
+                        yield sse(*item, event_id=f"{attempt}:{position}")
             finally:
                 jobs.unsubscribe(job, queue)
 

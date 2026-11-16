@@ -251,6 +251,44 @@ def test_jobs_replay_events_to_late_subscribers_and_report_status():
     assert [name for name, _ in late] == [name for name, _ in stream]
 
 
+def test_job_events_resume_after_the_last_event_a_client_saw():
+    with client() as api:
+        api.post("/v1/jobs", json={"request": RECESS, "debateId": "debate_ids"})
+        full = api.get("/v1/jobs/debate_ids/events").text
+        ids = [line[4:] for line in full.splitlines() if line.startswith("id: ")]
+        names = [name for name, _ in events(full)]
+        assert ids == [f"0:{n}" for n in range(1, len(names))]  # every event but `closed`
+        by_query = events(api.get("/v1/jobs/debate_ids/events", params={"after": ids[2]}).text)
+        by_header = events(api.get("/v1/jobs/debate_ids/events", headers={"Last-Event-ID": ids[-1]}).text)
+        other_attempt = events(api.get("/v1/jobs/debate_ids/events", params={"after": "7:3"}).text)
+        malformed = events(api.get("/v1/jobs/debate_ids/events", params={"after": "nonsense"}).text)
+    assert [name for name, _ in by_query] == names[3:]
+    assert [name for name, _ in by_header] == ["closed"]
+    assert [name for name, _ in other_attempt] == names
+    assert [name for name, _ in malformed] == names
+
+
+def test_routing_reports_the_slot_and_model_for_each_role():
+    with client() as api:
+        routes = api.post(
+            "/v1/routing",
+            json={
+                "roles": [
+                    "pro advocate opening round",
+                    "con advocate closing round",
+                    "scorecard judge",
+                    "claim builder",
+                    "panel economist",
+                    "stance scout",
+                ],
+                "config": {"deepModel": "openai/gpt-4.1"},
+            },
+        ).json()["routes"]
+        assert api.post("/v1/routing", json={"roles": []}).status_code == 422
+    assert [route["slot"] for route in routes] == ["yes", "no", "judge", "deep", "deep", "quick"]
+    assert routes[3] == {"role": "claim builder", "slot": "deep", "model": "openai/gpt-4.1"}
+
+
 def test_jobs_resume_once_from_the_checkpoint(openrouter_key):
     fake = FakeHttp(FailOnce("con advocate closing round"))
     with client(fake) as api:

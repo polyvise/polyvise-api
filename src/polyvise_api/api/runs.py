@@ -375,5 +375,7 @@ class JobRegistry:
                 job.expiry.cancel()
 
 
-def sse(name: str, payload: Any) -> bytes:
-    return f"event: {name}\ndata: {json.dumps(to_jsonable(payload), ensure_ascii=False, separators=(',', ':'))}\n\n".encode()
+def sse(name: str, payload: Any, event_id: str | None = None) -> bytes:
+    data = json.dumps(to_jsonable(payload), ensure_ascii=False, separators=(",", ":"))
+    prefix = f"id: {event_id}\n" if event_id else ""
+    return f"{prefix}event: {name}\ndata: {data}\n\n".encode()
