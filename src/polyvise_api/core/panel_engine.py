@@ -6,6 +6,7 @@ they genuinely conflict.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -235,10 +236,10 @@ async def run_advisory_panel(
     advice_placeholder: PlaceholderInfo | None = None
 
     # One call per lens, each blind to the others, so the chair measures
-    # independent convergence rather than echo.
-    for lens in lenses:
-
-        async def advise_step(lens: PanelLens = lens) -> StepResult[_AdviceResult]:
+    # independent convergence rather than echo. Because no lens reads another,
+    # they run concurrently; each advice event is emitted as its lens finishes.
+    async def advise(lens: PanelLens) -> _AdviceResult:
+        async def advise_step() -> StepResult[_AdviceResult]:
             fallback = {
                 "recommendation": f"No advice was produced from the {lens.name.lower()} lens.",
                 "reasoning": f"The {lens.name.lower()} lens did not return usable output for this question.",
@@ -287,9 +288,18 @@ async def run_advisory_panel(
             return StepResult(f"{lens.name} advised.", _AdviceResult(entry=entry, placeholder=result.placeholder))
 
         given: _AdviceResult = await step(f"advice:{lens.id}", "advise", advise_step, _AdviceResult)
+        emit(PanelAdviceEvent(advice=given.entry, placeholder=given.placeholder))
+        return given
+
+    # Let every lens settle before surfacing a failure, so a resumed run
+    # replays the lenses that did finish instead of paying for them again.
+    outcomes = await asyncio.gather(*(advise(lens) for lens in lenses), return_exceptions=True)
+    for outcome in outcomes:
+        if isinstance(outcome, BaseException):
+            raise outcome
+    for given in outcomes:
         advice_placeholder = advice_placeholder or given.placeholder
         advice.append(given.entry)
-        emit(PanelAdviceEvent(advice=given.entry, placeholder=given.placeholder))
     if advice_placeholder:
         placeholders.claims = advice_placeholder
 
