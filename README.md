@@ -166,6 +166,15 @@ follow it, `/v1/jobs/{id}` for the outcome, `/v1/followups`, `/v1/lab`,
 arrive as `options.provider.promptPolicy`. Its test fixtures are recorded from
 this service in mock mode, including `/v1/routing` for the model controls.
 
+[debatefrog](https://github.com/polyvise/debatefrog) does the same. It sends its
+per-round models as `options.provider.routing`, its audience rules as
+`promptPolicy`, and names `https://debatefrog.com/api/llm` as the `callback`, so
+each model call returns to the app, which makes it through `/v1/generate`,
+checks the answer (`/v1/schemas/{name}/validate` plus its own evidence and
+reading-level rules) and repairs it once. The deploy lists its hosts in
+`POLYVISE_API_CALLBACK_HOSTS`. It saves `/v1/jobs/{id}/checkpoint` as a run
+progresses, so a retry can restart a job this service no longer holds.
+
 ## Behaviour notes
 
 * **Checkpoints are server-owned.** Pass them only between trusted servers;
