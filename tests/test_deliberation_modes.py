@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from pydantic import ValidationError
 
@@ -241,6 +243,41 @@ class TestAdvisoryPanelRuns:
         )
         assert run.result.mode == "advisory_panel"
         assert [lens.id for lens in run.result.lenses] == ["economist", "ethicist", "operator", "skeptic"]
+        assert [a.lens_id for a in run.result.advice] == ["economist", "ethicist", "operator", "skeptic"]
+
+    async def test_asks_every_lens_at_once_and_keeps_lens_order(self):
+        in_flight = {"now": 0, "peak": 0}
+        all_asked = asyncio.Event()
+
+        class Concurrent(Scripted):
+            async def generate_structured(self, request: LlmRequest) -> LlmResult:
+                if request.schema_name != "panelAdviceOutput":
+                    return await super().generate_structured(request)
+                in_flight["now"] += 1
+                in_flight["peak"] = max(in_flight["peak"], in_flight["now"])
+                arrival = in_flight["now"]
+                if arrival == 4:
+                    all_asked.set()
+                # A serial loop would never reach four callers and would time out here.
+                await asyncio.wait_for(all_asked.wait(), 1)
+                # Finish in reverse arrival order.
+                await asyncio.sleep((4 - arrival) * 0.01)
+                in_flight["now"] -= 1
+                return await super().generate_structured(request)
+
+        emitted: list[str] = []
+        run = await run_advisory_panel(
+            "debate_panel_concurrent",
+            DebateRequest(subject="Should we rebuild the billing service?", mode="advisory_panel"),
+            None,
+            AdvisoryPanelExecutionOptions(
+                provider=Concurrent({}),
+                config=CONFIG,
+                emit=lambda event: emitted.append(event.advice.lens_id) if event.kind == "advice" else None,
+            ),
+        )
+        assert in_flight["peak"] == 4
+        assert emitted == ["skeptic", "operator", "ethicist", "economist"]
         assert [a.lens_id for a in run.result.advice] == ["economist", "ethicist", "operator", "skeptic"]
 
     async def test_honours_a_custom_lens_selection_and_drops_repeats(self):

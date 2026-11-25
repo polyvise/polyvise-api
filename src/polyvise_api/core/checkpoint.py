@@ -69,6 +69,9 @@ class RunCheckpointJournal:
         self.state = (restored or initial).model_copy(deep=True)
         self.state.failed_step = None
         self._persist = persist
+        # Steps can run concurrently; serialise saves so an older snapshot never
+        # lands after a newer one.
+        self._save_lock = asyncio.Lock()
 
     def has(self, key: str) -> bool:
         return key in self.state.completed
@@ -76,9 +79,10 @@ class RunCheckpointJournal:
     async def _save(self) -> None:
         if self._persist is None:
             return
-        outcome = self._persist(self.state.model_copy(deep=True))
-        if inspect.isawaitable(outcome):
-            await outcome
+        async with self._save_lock:
+            outcome = self._persist(self.state.model_copy(deep=True))
+            if inspect.isawaitable(outcome):
+                await outcome
 
     async def run(self, key: str, execute: Callable[[], Awaitable[T]], kind: Any) -> T:
         """Run (or replay) one operation. `kind` is the value's type, used to restore it from JSON."""
